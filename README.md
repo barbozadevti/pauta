@@ -66,6 +66,13 @@ dotnet test
 
 Testes de integração com `WebApplicationFactory`, cobrindo filtros, ordenação por prioridade, tarefas atrasadas, ciclo de vida do status, validações, categorias e painel. O relógio é injetado (`TimeProvider`), então "hoje" e "atrasada" são sempre previsíveis. Rodam no GitHub Actions a cada push.
 
+Para rodar os mesmos testes contra o **SQL Server**, informe o servidor (sem `Database`); cada classe de teste cria um banco temporário e o apaga no fim:
+
+```powershell
+$env:PAUTA_SQLSERVER = "Server=localhost\sqlexpress;Trusted_Connection=True;TrustServerCertificate=True"
+dotnet test
+```
+
 ## Usando o SQL Server
 
 Em `src/Pauta.Api/appsettings.json`:

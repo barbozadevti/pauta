@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -16,15 +17,31 @@ public sealed class RelogioFixo : TimeProvider
     public override DateTimeOffset GetUtcNow() => new(Agora, TimeSpan.Zero);
 }
 
-/// <summary>API com banco SQLite novo (arquivo temporário) e as tarefas de exemplo.</summary>
+/// <summary>
+/// API com banco novo e as tarefas de exemplo: SQLite num arquivo temporário ou, se a variável
+/// PAUTA_SQLSERVER tiver uma connection string (sem Database), um banco SQL Server criado
+/// pelas migrations e apagado no fim.
+/// </summary>
 public sealed class PautaFactory : WebApplicationFactory<Program>
 {
-    private readonly string _arquivo = Path.Combine(Path.GetTempPath(), $"pauta-teste-{Guid.NewGuid():N}.db");
+    private static readonly string? Servidor = Environment.GetEnvironmentVariable("PAUTA_SQLSERVER");
+    private readonly string _nome = $"pauta_teste_{Guid.NewGuid():N}";
+
+    private string ArquivoSqlite => Path.Combine(Path.GetTempPath(), $"{_nome}.db");
 
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
-        builder.UseSetting("Banco:Provedor", "Sqlite");
-        builder.UseSetting("Banco:ConnectionString", $"Data Source={_arquivo}");
+        if (string.IsNullOrWhiteSpace(Servidor))
+        {
+            builder.UseSetting("Banco:Provedor", "Sqlite");
+            builder.UseSetting("Banco:ConnectionString", $"Data Source={ArquivoSqlite}");
+        }
+        else
+        {
+            builder.UseSetting("Banco:Provedor", "SqlServer");
+            builder.UseSetting("Banco:ConnectionString", new SqlConnectionStringBuilder(Servidor) { InitialCatalog = _nome }.ToString());
+        }
+
         builder.ConfigureServices(s =>
         {
             s.RemoveAll<TimeProvider>();
@@ -35,8 +52,21 @@ public sealed class PautaFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        SqliteConnection.ClearAllPools();
-        File.Delete(_arquivo);
+        if (string.IsNullOrWhiteSpace(Servidor))
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(ArquivoSqlite);
+            return;
+        }
+
+        // O descarte pode ser chamado mais de uma vez (Dispose e DisposeAsync).
+        SqlConnection.ClearAllPools();
+        using var conexao = new SqlConnection(Servidor);
+        conexao.Open();
+        using var comando = new SqlCommand(
+            $"IF DB_ID(N'{_nome}') IS NOT NULL BEGIN ALTER DATABASE [{_nome}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{_nome}]; END",
+            conexao);
+        comando.ExecuteNonQuery();
     }
 }
 
